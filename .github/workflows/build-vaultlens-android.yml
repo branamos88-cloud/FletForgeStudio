@@ -1,0 +1,102 @@
+name: Build VaultLens Android MVP
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "android/**"
+      - ".github/workflows/build-vaultlens-android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/build-vaultlens-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vaultlens-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-package:
+    name: VaultLens MVP · test, lint, APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android API 36 build tools
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.5.0"
+
+      - name: Toolchain versions
+        run: |
+          java -version
+          gradle --version
+          sdkmanager --list_installed
+
+      - name: Unit tests, lint and debug APK
+        working-directory: android
+        run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+      - name: Dependency audit
+        working-directory: android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath \
+            | tee ../vaultlens-debugRuntimeClasspath.txt
+          if grep -Eiq 'org\.bouncycastle:(bcprov|bcpkix|bcutil)-jdk15to18' \
+            ../vaultlens-debugRuntimeClasspath.txt; then
+            echo "::error::Legacy Bouncy Castle jdk15to18 dependency detected."
+            exit 1
+          fi
+          echo "No bcprov/bcpkix/bcutil jdk15to18 artifacts in the resolved debug runtime graph."
+
+      - name: Verify APK and calculate SHA-256
+        id: verify
+        working-directory: android
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          unzip -t "$APK"
+          mkdir -p ../vaultlens-artifact
+          cp "$APK" ../vaultlens-artifact/vaultlens-mvp-debug.apk
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/36.0.0"
+          "$BUILD_TOOLS/aapt2" dump badging ../vaultlens-artifact/vaultlens-mvp-debug.apk \
+            | tee ../vaultlens-artifact/apk-badging.txt
+          grep -q "package: name='dev.vaultlens'" ../vaultlens-artifact/apk-badging.txt
+          "$BUILD_TOOLS/apksigner" verify --print-certs \
+            ../vaultlens-artifact/vaultlens-mvp-debug.apk \
+            | tee ../vaultlens-artifact/apk-signature.txt
+          unzip -l ../vaultlens-artifact/vaultlens-mvp-debug.apk \
+            | tee ../vaultlens-artifact/apk-contents.txt
+          (cd ../vaultlens-artifact && sha256sum vaultlens-mvp-debug.apk > vaultlens-mvp-debug.apk.sha256)
+          cat ../vaultlens-artifact/vaultlens-mvp-debug.apk.sha256
+          echo "Artifact is the current limited MVP; it is not the complete VaultLens forensic feature set."
+
+      - name: Upload debug APK and verification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaultlens-mvp-debug-${{ github.run_number }}
+          path: |
+            vaultlens-artifact/
+            vaultlens-debugRuntimeClasspath.txt
+          if-no-files-found: error
+          retention-days: 14
