@@ -71,6 +71,25 @@ jobs:
               tail -n 120 vaultlens-gradle-build.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
+            python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          lines = Path("vaultlens-gradle-build.log").read_text(errors="replace").splitlines()
+          pattern = re.compile(
+              r"^(FAILURE:|\* What went wrong:|\* Exception is:|> Task .* FAILED|"
+              r"e: |error:|Could not (resolve|find)|Plugin \[id|A problem occurred|"
+              r"Execution failed for task|Minimum supported Gradle version|"
+              r"Android Gradle plugin requires|Unresolved reference|Expecting )"
+          )
+          matches = [line.strip() for line in lines if pattern.search(line.strip())]
+          if not matches:
+              matches = [line.strip() for line in lines[-35:] if line.strip()]
+          for line in matches[-25:]:
+              safe = line[:1200].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              safe = safe.replace("::", "%3A%3A")
+              print(f"::error title=Gradle build diagnostic::{safe}")
+          PY
           fi
 
       - name: Upload Gradle diagnostics
