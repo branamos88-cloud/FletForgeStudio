@@ -37,7 +37,7 @@ jobs:
       - name: Locate runner Android SDK and install API 36
         shell: bash
         run: |
-          set -euo pipefail
+          set -eu
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ ! -d "$SDK_ROOT" ]; then
             echo "::error::Android SDK not found at $SDK_ROOT on this runner."
