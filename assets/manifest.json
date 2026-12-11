@@ -1,0 +1,25 @@
+{
+  "name": "FletForge Studio",
+  "short_name": "FletForge",
+  "start_url": ".",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0F172A",
+  "theme_color": "#1E293B",
+  "description": "Modulare Plattform zum Erstellen von Flet-Apps, Dashboards, Widgets und Drittanbieter-Integrationen.",
+  "lang": "de",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
