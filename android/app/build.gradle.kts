@@ -5,11 +5,11 @@ plugins {
 
 android {
     namespace = "dev.vaultlens"
-    // Compose BOM 2026.11.01 brings Material 3 1.5.0, whose AAR requires API 37.
+    // Compose BOM 2026.11.01 resolves AndroidX artifacts requiring SDK 37.1.
     // targetSdk remains 36; compileSdk is raised only to satisfy dependency metadata.
     compileSdk {
         version = release(37) {
-            minorApiLevel = 0
+            minorApiLevel = 1
         }
     }
 

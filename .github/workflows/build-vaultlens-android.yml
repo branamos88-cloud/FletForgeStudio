@@ -34,10 +34,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK 36
+      - name: Set up Android SDK 37.1
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools platforms;android-37.0 build-tools;36.0.0"
+          packages: "platform-tools platforms;android-37.1 build-tools;37.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -134,7 +134,7 @@ jobs:
           unzip -t "$APK"
           mkdir -p ../vaultlens-artifact
           cp "$APK" ../vaultlens-artifact/vaultlens-mvp-debug.apk
-          BUILD_TOOLS="${ANDROID_HOME}/build-tools/36.0.0"
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/37.0.0"
           "$BUILD_TOOLS/aapt2" dump badging ../vaultlens-artifact/vaultlens-mvp-debug.apk \
             | tee ../vaultlens-artifact/apk-badging.txt
           grep -q "package: name='dev.vaultlens'" ../vaultlens-artifact/apk-badging.txt
