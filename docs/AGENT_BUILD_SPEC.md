@@ -35,7 +35,10 @@ Getestetes Zielgerät: **Samsung Galaxy S10 (SM-G973F/DS), Android 12 (API 31), 
 | `pyproject.toml` | `[tool.flet.android]` (`split_per_abi=false`, Adaptive-Icon), nur `INTERNET` |
 | `assets/icon.png`, `assets/icon_android.png` | Launcher-Icons (1024²) |
 | `.github/workflows/build-android-apk.yml` | CI: Lint → Tests → APK → Verifikation → Release |
-| `scripts/check_project.py` | Datei-/Syntax-/Render-/Export-Prüfung |
+| `src/core/components.py` | Baustein-Bibliothek (einfügen, sichern, Import/Export) |
+| `src/core/snapshots.py` | Versionen: Snapshot, Wiederherstellen, Diff zweier Stände |
+| `src/core/workspace.py` | vollständiges Projektarchiv (6 Dateien, atomar geschrieben) |
+| `scripts/check_project.py` | Datei-/Syntax-/Render-/Export-/Archiv-Prüfung |
 
 ## 4. Auszuführende Prüfungen (in dieser Reihenfolge)
 
@@ -43,9 +46,9 @@ Getestetes Zielgerät: **Samsung Galaxy S10 (SM-G973F/DS), Android 12 (API 31), 
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-python scripts/check_project.py     # muss: "Alle Pflichtdateien ... OK"
+python scripts/check_project.py     # muss: "OK: Pflichtdateien, Syntax, Manifest, ..."
 ruff check src tests scripts        # muss: "All checks passed!"
-pytest -q                           # muss: alle Tests grün (aktuell 20)
+pytest -q                           # muss: alle Tests grün (aktuell 36)
 grep -rnE "\beval\(|\bexec\(" src/  # muss: keine Treffer
 ```
 
@@ -61,13 +64,14 @@ curl -fsS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8550/icons/icon-512.
 ## 5. APK bauen
 
 ```bash
-gh workflow run build-android-apk.yml --ref main -f create_release=true -f release_tag=v0.3.0
+gh workflow run build-android-apk.yml --ref main -f create_release=true -f release_tag=v0.4.0
 gh run watch --exit-status
 ```
 
-Erwartete Schritte im Job `apk-Build`:
+Erwartete Schritte im Job `2 · APK bauen (arm64-v8a)`:
 
 1. `flet-dev/flet-build-action@v1` mit `target: apk`, `extra-args: --arch arm64-v8a`
+   (Job-Name im Workflow: `2 · APK bauen (arm64-v8a)`)
 2. `unzip -t` auf der APK
 3. `lib/arm64-v8a/` im APK vorhanden
 4. `aapt2 dump badging` → `package: name=`, `android.permission.INTERNET`
@@ -82,6 +86,8 @@ ausdrücklich als solche gekennzeichnet werden.
 ## 6. Abnahmekriterien (Definition of Done)
 
 - [ ] `scripts/check_project.py`, `ruff check`, `pytest -q` fehlerfrei (Logs zitiert).
+- [ ] Projektarchiv-Export geprüft: 6 Dateien, exportierte App startet headless
+      (`check_workspace` in `scripts/check_project.py`).
 - [ ] Workflow-Run grün, Run-ID/URL im Report.
 - [ ] APK als Artifact **und** Release-Asset inkl. `.sha256` vorhanden.
 - [ ] `aapt2 badging`: `native-code: 'arm64-v8a'`, `uses-permission: android.permission.INTERNET`,

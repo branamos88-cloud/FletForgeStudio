@@ -21,7 +21,9 @@ Flet-App sowie als **Android-APK** (arm64-v8a).
 | **Katalog** | 28 Plattformen (Code-Hosting, Paketmanager, Software-Archive, Entwickler-Foren) – getrennt nach *Live-API* und *Katalog* |
 | **Awesome-Listen** | 21 kuratierte GitHub-Awesome-Listen, live über die GitHub-README-API, mit Suche und 15-Minuten-Cache |
 | **Integrationen** | Webhook-Trigger, `{{ENV:NAME}}`-Secrets, SSRF-Schutz, Rate-Limit-Erkennung (HTTP 429), OAuth2 (GitHub + generisch) |
-| **Export** | `main.py` (Flet 1.1), `pyproject.toml`, `blueprint.json` – direkt startbar und APK-fähig |
+| **Bausteine** | Bibliothek wiederverwendbarer Module (6 mitgeliefert, eigene sicherbar): einfügen in jedes Projekt, Konnektoren werden automatisch mitgenommen oder wiederverwendet |
+| **Versionen** | Automatischer Snapshot bei jeder Änderung, Wiederherstellen, Löschen, **Vergleich** zweier Stände (Module, Konnektoren, Design) |
+| **Export** | `main.py` (Flet 1.1), `pyproject.toml`, `blueprint.json` – **plus vollständiges Projektarchiv** mit README, `.env.example`, `.gitignore` |
 | **Erweiterbar** | Eigenes Widget per Datei in `plugins_custom/` (Funktion `register(registry)`) |
 
 Sicherheit: kein `eval`/`exec`, keine Telemetrie, Secrets nur serverseitig,
@@ -90,13 +92,13 @@ base64 -w 0 release.jks   # macOS: base64 -i release.jks | tr -d '\n'
 
 Ohne Secrets entsteht eine debug-signierte Test-APK (wird im Log klar benannt).
 
-Release auslösen: Tag pushen (`git tag v0.3.0 && git push origin v0.3.0`) oder
+Release auslösen: Tag pushen (`git tag v0.4.0 && git push origin v0.4.0`) oder
 Workflow manuell mit `create_release=true` + `release_tag` starten.
 
 ### 4b. Lokal bauen
 
 ```bash
-flet build apk --arch arm64-v8a --build-version 0.3.0
+flet build apk --arch arm64-v8a --build-version 0.4.0
 # Ergebnis: build/apk/*.apk
 ```
 
@@ -141,6 +143,9 @@ src/
     security.py               SSRF-Schutz, Slugs, {{ENV:...}}
     storage.py                JSON-Persistenz (atomar)
     codegen.py                Export: main.py, pyproject.toml, blueprint.json
+    components.py             Baustein-Bibliothek (einfügen, sichern, import/export)
+    snapshots.py              Versionen (Snapshot, Wiederherstellen, Diff)
+    workspace.py              vollständiges Projektarchiv (6 Dateien, atomar)
   integrations/
     engine.py                 REST/Webhook-Client (httpx, SSL, 429, JSON-Pfad)
     catalog.py                11 Live-API-Presets, 28 Plattformen, 21 Awesome-Listen
@@ -152,11 +157,50 @@ src/
     catalog_widgets.py        awesome_list_browser, resource_directory
   ui/studio_app.py            komplette Oberfläche (responsive)
 plugins_custom/               eigene Widgets (optional, nicht im Repo)
-tests/                        20 Tests (Core, Katalog, Codegen, Plugins)
+tests/                        36 Tests (Core, Katalog, Codegen, Plugins,
+                              Bausteine, Versionen, Archiv)
 scripts/check_project.py      Integritätsprüfung (lokal + CI)
 ```
 
-## 6. Eigene Widgets
+## 6. Bausteine, Versionen, Projektarchiv
+
+### Bausteine (Components)
+
+Der Knopf **Bausteine** in der Builder-Werkzeugleiste öffnet die Bibliothek:
+sechs mitgelieferte Bausteine (Kopfzeile, KPI-Trio, Live-API-Kärtchen,
+Checkliste & Notizen, Fortschritt, Formular + Aktion) sowie eigene.
+
+* **Einfügen**: Konnektoren, die ein Baustein braucht, werden übernommen – ist ein
+  identischer Konnektor (Name + URL + Methode) schon im Projekt, wird er
+  wiederverwendet statt dupliziert.
+* **Sichern**: „Auswahl als Baustein sichern" nimmt das ganze Projekt oder nur das
+  ausgewählte Modul auf. Gespeichert wird unter `data/projects/components.json`
+  (Secrets bleiben als `{{ENV:NAME}}`-Platzhalter, nie im Klartext).
+
+### Versionen
+
+Jede Änderung im Builder legt automatisch einen Stand an (max. 40 pro Projekt,
+ältere werden verworfen). Der Knopf **Versionsverlauf** erlaubt Wiederherstellen,
+Löschen und **Vergleichen**: Module hinzugefügt/entfernt/geändert, Konnektoren,
+Design und Projektname werden gegenübergestellt.
+
+### Projektarchiv
+
+„Archiv schreiben" erzeugt im Export-Ordner einen Ordner mit sechs Dateien:
+
+| Datei | Inhalt |
+|---|---|
+| `main.py` | lauffähige App (identisch zum Export-Tab) |
+| `pyproject.toml` | Abhängigkeiten, PWA-Farben, Android-Permissions |
+| `blueprint.json` | Projektstand zum Wiederimport ins Studio |
+| `README.md` | Start, APK-Build, Modul- und Konnektorliste, offene Secrets |
+| `.env.example` | alle benötigten Variablen (ohne Werte) |
+| `.gitignore` | schließt `.env`, `*.jks`, Build- und Datenordner aus |
+
+Der Export läuft atomar (temporärer Ordner, dann Umbenennen) – ein Abbruch
+hinterlässt keinen halben Ordner.
+
+## 7. Eigene Widgets
 
 `plugins_custom/mein_widget.py`:
 
@@ -183,7 +227,7 @@ def register(registry):
 Beim nächsten Start erscheint das Modul in der Palette; fehlerhafte Plugins
 werden protokolliert (Tab *Auth/Plugins*), ohne den Start zu blockieren.
 
-## 7. Konfiguration (`.env`)
+## 8. Konfiguration (`.env`)
 
 | Variable | Zweck |
 | --- | --- |
@@ -197,16 +241,19 @@ werden protokolliert (Tab *Auth/Plugins*), ohne den Start zu blockieren.
 Secrets werden in Konnektoren als `{{ENV:MY_API_TOKEN}}` referenziert – nie im
 Blueprint, nie im Export.
 
-## 8. Grenzen
+## 9. Grenzen
 
 * Der APK-Build läuft in dieser Umgebung nicht (kein Android-SDK/Flutter);
-  Workflow und `flet build`-Aufruf sind gegen Flet 1.1.4 geprüft, der erste
-  echte Build erfolgt in GitHub Actions.
+  Workflow und `flet build`-Aufruf sind gegen Flet 1.1.4 geprüft, der echte
+  Build erfolgt in GitHub Actions (Beleg: Release v0.3.0).
+* Die App-Startprüfung (`check_project.py`) bootet exportierte Apps headless mit
+  einer Trockenverbindung: Sie beweist, dass alle Module gebaut werden, nicht dass
+  das Layout auf jedem Gerät gut aussieht.
 * Netzwerkziele hängen von der Erreichbarkeit im jeweiligen Netz ab; in
   Sandboxes mit TLS-Interception können einzelne Hosts fehlschlagen.
 * Für PWA-Installation außerhalb von `localhost` ist HTTPS (Reverse-Proxy) nötig.
 
-## 9. Lizenz
+## 10. Lizenz
 
 MIT – verwendet Flet (Apache-2.0), httpx (BSD-3), certifi (MPL-2.0),
 python-dotenv (BSD-3).

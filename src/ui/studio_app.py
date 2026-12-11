@@ -12,6 +12,7 @@ from core.codegen import (
     generate_flet_app_code,
     generate_pyproject_toml,
 )
+from core.components import Component, ComponentLibrary, component_from_project, insert_component
 from core.models import (
     TEMPLATE_KEYS,
     IntegrationConfig,
@@ -19,8 +20,10 @@ from core.models import (
     WidgetBlock,
     build_template_project,
 )
-from core.security import allow_private_networks, sanitize_text
+from core.security import allow_private_networks, env_placeholder_names, sanitize_text
+from core.snapshots import SnapshotStore, diff_projects
 from core.storage import ProjectStorage
+from core.workspace import export_workspace, workspace_files
 from integrations.catalog import get_connector_presets
 from integrations.engine import execute_integration, missing_env_vars
 from integrations.oauth import (
@@ -67,12 +70,17 @@ class StudioApp:
         export_dir: Path,
         registry: PluginRegistry,
         loaded_plugins: list[str],
+        library: ComponentLibrary | None = None,
+        snapshots: SnapshotStore | None = None,
     ) -> None:
         self.page = page
         self.storage = storage
         self.export_dir = export_dir
         self.registry = registry
         self.loaded_plugins = loaded_plugins
+        base = Path(storage.base_dir)
+        self.library = library or ComponentLibrary(base / "components.json")
+        self.snapshots = snapshots or SnapshotStore(base / "snapshots")
 
         self.projects: list[Project] = storage.ensure_seed_project()
         self.project: Project = self.projects[0]
@@ -143,11 +151,15 @@ class StudioApp:
     def notify(self, message: str) -> None:
         self.page.show_dialog(ft.SnackBar(ft.Text(message)))
 
-    def _save(self, notify: bool = False) -> None:
+    def _save(self, notify: bool = False, snapshot_reason: str | None = None) -> None:
         self.storage.save_project(self.project)
+        if snapshot_reason is not None:
+            with contextlib.suppress(OSError):
+                self.snapshots.create(self.project, reason=snapshot_reason)
         self.projects = self.storage.list_projects()
         if notify:
-            self.notify(f"'{self.project.name}' gespeichert.")
+            hint = " (Version gesichert)" if snapshot_reason else ""
+            self.notify(f"'{self.project.name}' gespeichert{hint}.")
 
     def selected_block(self) -> WidgetBlock | None:
         if not self.selected_block_id:
@@ -636,12 +648,34 @@ class StudioApp:
             visible=self.compact and not self.preview_mode,
             on_click=lambda _: self._open_inspector_dialog(),
         )
+        library_button = ft.IconButton(
+            icon=ft.Icons.EXTENSION,
+            tooltip="Bausteine (Components) einfügen oder sichern",
+            visible=not self.preview_mode,
+            on_click=lambda _: self._open_component_picker(),
+        )
+        history_button = ft.IconButton(
+            icon=ft.Icons.HISTORY,
+            tooltip="Versionsverlauf & Vorschau",
+            visible=not self.preview_mode,
+            on_click=lambda _: self._open_history_dialog(),
+        )
 
         return ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             wrap=True,
             controls=[
-                ft.Row(spacing=8, wrap=True, controls=[mode_buttons, add_button, settings_button]),
+                ft.Row(
+                    spacing=8,
+                    wrap=True,
+                    controls=[
+                        mode_buttons,
+                        add_button,
+                        settings_button,
+                        history_button,
+                        library_button,
+                    ],
+                ),
                 ft.Row(spacing=2, wrap=True, controls=viewport_controls),
             ],
         )
@@ -689,6 +723,278 @@ class StudioApp:
         self._save()
         self.notify(f"'{module.label}' hinzugefügt.")
         self.render()
+
+    # ------------------------------------------------------------------
+    # Baustein-Bibliothek (Components)
+    # ------------------------------------------------------------------
+    def _insert_component(self, component: Component, selected_ids: list[str] | None = None) -> None:
+        try:
+            new_ids = insert_component(self.project, component, selected_ids)
+        except ValueError as exc:
+            self.notify(str(exc))
+            return
+        self.selected_block_id = new_ids[-1]
+        self._save(snapshot_reason=f"Baustein '{component.name}' eingefügt")
+        self.notify(f"'{component.name}' eingefügt ({len(new_ids)} Module).")
+        self.render()
+
+    def _open_component_picker(self) -> None:
+        components = self.library.all_components()
+        rows: list[ft.Control] = []
+
+        def insert_and_close(component: Component) -> None:
+            self.page.pop_dialog()
+            self._insert_component(component)
+
+        for category in sorted({c.category for c in components}):
+            rows.append(ft.Text(category.upper(), size=10, weight=ft.FontWeight.W_600,
+                                color=ft.Colors.PRIMARY))
+            for component in [c for c in components if c.category == category]:
+                hint = f"{component.widget_count} Module"
+                if component.integration_count:
+                    hint += f" · {component.integration_count} Konnektoren"
+                if not component.id.startswith("cmp_builtin_"):
+                    hint += " · eigene"
+                rows.append(
+                    ft.Container(
+                        border_radius=ft.BorderRadius.all(8),
+                        padding=ft.Padding.all(8),
+                        border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                        content=ft.Row(
+                            controls=[
+                                ft.Column(
+                                    spacing=2,
+                                    expand=True,
+                                    controls=[
+                                        ft.Text(component.name, weight=ft.FontWeight.W_600, size=13),
+                                        _caption(component.description or hint),
+                                    ],
+                                ),
+                                ft.IconButton(
+                                    icon=ft.Icons.ADD,
+                                    tooltip="In dieses Projekt einfügen",
+                                    on_click=lambda _, c=component: insert_and_close(c),
+                                ),
+                            ]
+                        ),
+                    )
+                )
+
+        if not components:
+            rows.append(_caption("Keine Bausteine verfügbar."))
+
+        def save_selection(_: Any) -> None:
+            self.page.pop_dialog()
+            self._open_save_component_dialog()
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text("Bausteine"),
+                content=ft.Container(
+                    width=400,
+                    height=460,
+                    content=ft.Column(scroll=ft.ScrollMode.AUTO, spacing=6, controls=rows),
+                ),
+                actions=[
+                    ft.Button(content="Auswahl als Baustein sichern", icon=ft.Icons.BOOKMARK_ADD,
+                              on_click=save_selection),
+                    ft.TextButton(content="Schließen", on_click=lambda _: self.page.pop_dialog()),
+                ],
+            )
+        )
+
+    def _open_save_component_dialog(self) -> None:
+        if not self.project.widgets:
+            self.notify("Das Projekt enthält noch keine Module.")
+            return
+
+        name_field = ft.TextField(label="Name des Bausteins", dense=True,
+                                  hint_text="z. B. Kopfzeile Quartalsbericht")
+        description_field = ft.TextField(label="Beschreibung (optional)", dense=True)
+        category_field = ft.TextField(label="Kategorie", value="Eigene", dense=True)
+        choice = ft.Dropdown(
+            label="Umfang",
+            value="all",
+            options=[
+                ft.dropdown.Option(key="all", text="Ganzes Projekt"),
+                ft.dropdown.Option(key="selected", text="Nur ausgewähltes Modul"),
+            ],
+        )
+
+        def do_save(_: Any) -> None:
+            block_ids = (
+                [self.selected_block_id]
+                if choice.value == "selected" and self.selected_block_id
+                else [block.id for block in self.project.widgets]
+            )
+            try:
+                component = component_from_project(
+                    self.project,
+                    name=name_field.value or "",
+                    block_ids=[b for b in block_ids if b],
+                    category=category_field.value or "Eigene",
+                    description=description_field.value or "",
+                )
+                self.library.add(component)
+            except (ValueError, OSError) as exc:
+                self.notify(f"Baustein nicht gesichert: {exc}")
+                return
+            self.page.pop_dialog()
+            self.notify(f"Baustein '{component.name}' gesichert.")
+            self.render()
+
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text("Baustein sichern"),
+                content=ft.Container(
+                    width=380,
+                    content=ft.Column(
+                        spacing=8,
+                        controls=[name_field, description_field, category_field, choice],
+                    ),
+                ),
+                actions=[
+                    ft.TextButton(content="Abbrechen", on_click=lambda _: self.page.pop_dialog()),
+                    ft.Button(content="Sichern", icon=ft.Icons.SAVE, on_click=do_save),
+                ],
+            )
+        )
+
+    # ------------------------------------------------------------------
+    # Versionsverlauf (Snapshots)
+    # ------------------------------------------------------------------
+    def _open_history_dialog(self) -> None:
+        snapshots = self.snapshots.list(self.project.id)
+        rows: list[ft.Control] = []
+        compare_dropdown = ft.Dropdown(
+            label="Vergleichen mit",
+            value=snapshots[0].name if snapshots else None,
+            options=[ft.dropdown.Option(key=s.name, text=s.created_at or s.name) for s in snapshots],
+            dense=True,
+        )
+
+        def restore(name: str) -> None:
+            try:
+                restored = self.snapshots.load(self.project.id, name)
+            except (FileNotFoundError, ValueError) as exc:
+                self.notify(f"Wiederherstellen fehlgeschlagen: {exc}")
+                return
+            restored.id = self.project.id
+            self.project = restored
+            self.storage.save_project(restored)
+            self.selected_block_id = restored.widgets[0].id if restored.widgets else None
+            self.selected_integration_id = (
+                restored.integrations[0].id if restored.integrations else None
+            )
+            self.page.pop_dialog()
+            self.notify(f"Stand '{name}' wiederhergestellt.")
+            self.render()
+
+        def remove(name: str) -> None:
+            self.snapshots.delete(self.project.id, name)
+            self.page.pop_dialog()
+            self._open_history_dialog()
+
+        def compare(_: Any) -> None:
+            name = compare_dropdown.value
+            if not name:
+                self.notify("Kein Vergleichsstand gewählt.")
+                return
+            try:
+                old = self.snapshots.load(self.project.id, name)
+            except (FileNotFoundError, ValueError) as exc:
+                self.notify(f"Vergleich fehlgeschlagen: {exc}")
+                return
+            changes = diff_projects(old, self.project)
+            if not changes:
+                self.notify("Keine Unterschiede zum gewählten Stand.")
+                return
+            symbols = {"add": "+", "remove": "−", "change": "~"}
+            lines = []
+            for change in changes[:40]:
+                detail = f" – {change.detail}" if change.detail else ""
+                lines.append(f"{symbols.get(change.kind, '•')} {change.label}{detail}")
+            self.page.show_dialog(
+                ft.AlertDialog(
+                    title=ft.Text(f"Unterschiede zu {name}"),
+                    content=ft.Container(
+                        width=420,
+                        content=ft.Column(
+                            scroll=ft.ScrollMode.AUTO,
+                            spacing=2,
+                            controls=[
+                                ft.Text(line, size=12, font_family="monospace", selectable=True)
+                                for line in lines
+                            ],
+                        ),
+                    ),
+                    actions=[ft.TextButton(content="Schließen",
+                                           on_click=lambda _: self.page.pop_dialog())],
+                )
+            )
+
+        if snapshots:
+            rows = [
+                ft.Container(
+                    padding=ft.Padding.all(6),
+                    border_radius=ft.BorderRadius.all(8),
+                    border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT),
+                    content=ft.Row(
+                        controls=[
+                            ft.Column(
+                                spacing=2,
+                                expand=True,
+                                controls=[
+                                    ft.Text(snapshot.created_at or snapshot.name, size=12,
+                                            weight=ft.FontWeight.W_600),
+                                    _caption(
+                                        f"{snapshot.widget_count} Module · "
+                                        f"{snapshot.integration_count} Konnektoren · "
+                                        f"{snapshot.size_bytes // 1024} KB"
+                                    ),
+                                ],
+                            ),
+                            ft.IconButton(icon=ft.Icons.RESTORE, tooltip="Wiederherstellen",
+                                          on_click=lambda _, n=snapshot.name: restore(n)),
+                            ft.IconButton(icon=ft.Icons.DELETE_OUTLINE, tooltip="Löschen",
+                                          on_click=lambda _, n=snapshot.name: remove(n)),
+                        ]
+                    ),
+                )
+                for snapshot in snapshots
+            ]
+        else:
+            rows = [_caption("Noch keine Version gesichert – jede Änderung im Builder "
+                             "legt automatisch einen Stand an.")]
+
+        def snapshot_now(_: Any) -> None:
+            self._save(snapshot_reason="manuell gesichert")
+            self.page.pop_dialog()
+            self._open_history_dialog()
+
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Text("Versionsverlauf"),
+                content=ft.Container(
+                    width=440,
+                    height=460,
+                    content=ft.Column(
+                        scroll=ft.ScrollMode.AUTO,
+                        spacing=6,
+                        controls=[*rows, ft.Divider(), compare_dropdown],
+                    ),
+                ),
+                actions=[
+                    ft.Button(content="Vergleichen", icon=ft.Icons.COMPARE_ARROWS,
+                              on_click=compare, disabled=not snapshots),
+                    ft.OutlinedButton(
+                        content="Jetzt sichern",
+                        icon=ft.Icons.BOOKMARK_ADD,
+                        on_click=snapshot_now,
+                    ),
+                    ft.TextButton(content="Schließen", on_click=lambda _: self.page.pop_dialog()),
+                ],
+            )
+        )
 
     def _open_widget_picker(self) -> None:
         async def pick(type_id: str) -> None:
@@ -1252,6 +1558,52 @@ class StudioApp:
             self.last_build_message = f"Export nach: {target}"
             self.notify(f"Projekt exportiert nach {target}")
 
+        def write_workspace(_: Any) -> None:
+            try:
+                result = export_workspace(project, self.export_dir, overwrite=True)
+            except (OSError, ValueError) as exc:
+                self.notify(f"Archiv-Export fehlgeschlagen: {exc}")
+                return
+            note = f"Archiv: {result.path} · {result.file_count} Dateien"
+            if result.missing_secrets:
+                note += f" · offene Secrets: {', '.join(result.missing_secrets)}"
+            self.last_build_message = note
+            self.notify(f"Projektarchiv geschrieben nach {result.path}")
+            self.render()
+
+        def preview_workspace(_: Any) -> None:
+            try:
+                files = workspace_files(project)
+            except ValueError as exc:
+                self.notify(f"Vorschau nicht möglich: {exc}")
+                return
+            listing = "\n".join(
+                f"{name:<16} {len(content.splitlines()):>4} Zeilen"
+                for name, content in sorted(files.items())
+            )
+            self.page.show_dialog(
+                ft.AlertDialog(
+                    title=ft.Text("Projektarchiv (Vorschau)"),
+                    content=ft.Container(
+                        width=420,
+                        content=ft.Text(listing, font_family="monospace", size=12, selectable=True),
+                    ),
+                    actions=[ft.TextButton(content="Schließen",
+                                           on_click=lambda _: self.page.pop_dialog())],
+                )
+            )
+
+        total_widgets = len(project.widgets)
+        total_integrations = len(project.integrations)
+        secrets_needed = sorted(
+            {
+                name
+                for config in project.integrations
+                for text in (config.url, config.body_template, *config.headers.values())
+                for name in env_placeholder_names(text or "")
+            }
+        )
+
         if self.export_kind == "python":
             preview = generate_flet_app_code(project)
             filename = "main.py"
@@ -1321,9 +1673,51 @@ class StudioApp:
                                 controls=[
                                     ft.Button(content="Speichern", icon=ft.Icons.SAVE, on_click=save_pwa),
                                     ft.OutlinedButton(
-                                        content="Projekt exportieren",
+                                        content="Nur main.py + pyproject",
                                         icon=ft.Icons.FOLDER_ZIP,
                                         on_click=write_bundle,
+                                    ),
+                                ],
+                            ),
+                        ],
+                    )
+                ),
+                _panel(
+                    ft.Column(
+                        spacing=8,
+                        controls=[
+                            ft.Text("Vollständiges Projektarchiv", weight=ft.FontWeight.BOLD, size=13),
+                            _caption(
+                                "Startbares Projekt zum Weiterarbeiten: main.py, pyproject.toml, "
+                                "blueprint.json, README.md, .env.example und .gitignore – direkt "
+                                "versionierbar oder als eigenes Repository nutzbar."
+                            ),
+                            ft.Row(
+                                spacing=10,
+                                wrap=True,
+                                controls=[
+                                    _caption(f"Module: {total_widgets}"),
+                                    _caption(f"Konnektoren: {total_integrations}"),
+                                    _caption(f"Versionen: {len(self.snapshots.list(project.id))}"),
+                                    _caption(
+                                        "Secrets: "
+                                        + (", ".join(secrets_needed) if secrets_needed else "keine")
+                                    ),
+                                ],
+                            ),
+                            ft.Row(
+                                spacing=8,
+                                wrap=True,
+                                controls=[
+                                    ft.Button(
+                                        content="Archiv schreiben",
+                                        icon=ft.Icons.INVENTORY_2,
+                                        on_click=write_workspace,
+                                    ),
+                                    ft.OutlinedButton(
+                                        content="Inhalt anzeigen",
+                                        icon=ft.Icons.VISIBILITY_OUTLINED,
+                                        on_click=preview_workspace,
                                     ),
                                 ],
                             ),
@@ -1336,12 +1730,12 @@ class StudioApp:
                         controls=[
                             ft.Text("Android-APK (arm64-v8a)", weight=ft.FontWeight.BOLD, size=13),
                             _caption(
-                                "Der Export enthält main.py + pyproject.toml. Baue die APK lokal mit "
+                                "Im Archiv steckt ein vollständiges Flet-Projekt. Baue die APK lokal mit "
                                 "`flet build apk --arch arm64-v8a` – oder nutze den mitgelieferten "
-                                "GitHub-Actions-Workflow (.github/workflows/build-apk.yml)."
+                                "GitHub-Actions-Workflow (.github/workflows/build-android-apk.yml)."
                             ),
                             ft.Text(
-                                "flet build apk --arch arm64-v8a --build-version 0.3.0",
+                                "cd <archiv> && flet build apk --arch arm64-v8a",
                                 size=11,
                                 font_family="monospace",
                                 selectable=True,

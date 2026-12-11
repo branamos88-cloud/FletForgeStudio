@@ -38,6 +38,9 @@ REQUIRED_FILES = [
     "src/core/security.py",
     "src/core/storage.py",
     "src/core/codegen.py",
+    "src/core/components.py",
+    "src/core/snapshots.py",
+    "src/core/workspace.py",
     "src/integrations/__init__.py",
     "src/integrations/engine.py",
     "src/integrations/oauth.py",
@@ -52,6 +55,7 @@ REQUIRED_FILES = [
     "tests/conftest.py",
     "tests/test_core.py",
     "tests/test_catalog.py",
+    "tests/test_components.py",
     ".github/workflows/build-android-apk.yml",
 ]
 
@@ -142,8 +146,91 @@ def check_render(errors: list[str]) -> None:
         app.render()
         app._add_widget("kpi_card")
         app._add_widget("awesome_list_browser")
+        from core.components import builtin_components
+
+        for component in builtin_components():
+            app._insert_component(component)
+        app._open_component_picker()
+        app._open_history_dialog()
+        app.section = "export"
+        app.render()
     except Exception as exc:  # noqa: BLE001
         errors.append(f"Headless-Rendering fehlgeschlagen: {type(exc).__name__}: {exc}")
+
+
+def boot_exported_app(main_py: Path) -> None:
+    """Führt eine exportierte App wirklich aus (Flet-Session mit Trockenkanal).
+
+    ``compile()`` findet nur Syntaxfehler. Erst der echte Start deckt auf, ob
+    alle Module gebaut werden – also ob der Export brauchbar ist.
+    """
+    import importlib.util
+
+    import flet as ft
+    from flet.messaging.connection import Connection
+    from flet.messaging.session import Session
+
+    class _DryConnection(Connection):
+        async def send_message_async(self, _message: object) -> bool:
+            return True
+
+        def send_message(self, _message: object) -> bool:
+            return True
+
+        def set_loop(self, _loop: object) -> None:
+            return None
+
+        @property
+        def pubsubhub(self) -> object:
+            class _Hub:
+                async def subscribe(self, *_a: object, **_k: object) -> None:
+                    return None
+
+                async def unsubscribe(self, *_a: object, **_k: object) -> None:
+                    return None
+
+                async def publish(self, *_a: object, **_k: object) -> None:
+                    return None
+
+            return _Hub()
+
+    spec = importlib.util.spec_from_file_location(f"exported_{main_py.stem}_{id(main_py)}", main_py)
+    if not spec or not spec.loader:
+        raise RuntimeError("Export nicht importierbar")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    session: Session = Session(_DryConnection())  # Referenz halten: sonst GC
+    page: ft.Page = session.page
+    module.main(page)
+    assert page.title, "Export setzt keinen Fenstertitel"
+
+
+def check_workspace(errors: list[str]) -> None:
+    """Prüft das vollständige Projektarchiv inklusive Start der App."""
+    try:
+        import tempfile
+
+        from core.models import TEMPLATE_KEYS, build_template_project
+        from core.workspace import export_workspace, inspect_workspace, workspace_files
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"Workspace-Export nicht importierbar: {exc}")
+        return
+
+    tmp = Path(tempfile.mkdtemp(prefix="fletforge-workspace-"))
+    for key in TEMPLATE_KEYS:
+        project = build_template_project(key)
+        try:
+            files = workspace_files(project)
+            for required in ("main.py", "pyproject.toml", "blueprint.json", "README.md"):
+                if required not in files or not files[required].strip():
+                    raise AssertionError(f"Datei '{required}' fehlt oder ist leer")
+            result = export_workspace(project, tmp, overwrite=True)
+            info = inspect_workspace(result.path)
+            if not info["complete"]:
+                raise AssertionError(f"Archiv unvollständig: {info['missing']}")
+            boot_exported_app(result.path / "main.py")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"Projektarchiv für Vorlage '{key}': {type(exc).__name__}: {exc}")
 
 
 def check_codegen(errors: list[str]) -> None:
@@ -165,6 +252,11 @@ def check_codegen(errors: list[str]) -> None:
             assert (bundle / "main.py").exists()
         except Exception as exc:  # noqa: BLE001
             errors.append(f"Code-Export für Vorlage '{key}' fehlgeschlagen: {exc}")
+            continue
+        try:
+            boot_exported_app(bundle / "main.py")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"Exportierte App '{key}' startet nicht: {type(exc).__name__}: {exc}")
 
 
 def main() -> int:
@@ -175,6 +267,7 @@ def main() -> int:
     check_modules(errors)
     check_render(errors)
     check_codegen(errors)
+    check_workspace(errors)
 
     if errors:
         print(f"\n{len(errors)} Befund(e):")
@@ -182,7 +275,8 @@ def main() -> int:
             print(f"  [FEHLER] {error}")
         return 1
 
-    print("\nAlle Pflichtdateien, Syntax, Manifest, Icons und Rendering sind OK.")
+    print("\nOK: Pflichtdateien, Syntax, Manifest, Icons, Rendering,")
+    print("    Code-Export (5 Vorlagen starten headless), Projektarchiv (6 Dateien).")
     print("Nächste Schritte:  pytest -q   |   flet run --web src/main.py")
     return 0
 
