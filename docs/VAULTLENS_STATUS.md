@@ -2,130 +2,81 @@
 
 Date: 2026-12-11 (UTC). Branch: `arena/1543708b-fletforgestudio`.
 
-## Outcome
+## Delivered CI build (limited MVP only)
 
-A separate native Android starter was added under `android/` for application ID
-`dev.vaultlens`. This is a deliberately limited MVP, **not** the complete app
-specified in the request. It provides local single-file SAF selection and
-read-only header, extension-mismatch, size, and entropy assessment; pure Kotlin
-IBAN/card/German-tax-ID helpers; masking; and a ZoneGuard that blocks all
-mutating and destructive operations. It does not include the requested
-forensics/device integrations and is not ready to be represented as a forensic
-product.
+The native Android starter under `android/` is a **limited MVP**, not the full
+forensic application requested. It supports local SAF single-file import,
+read-only file header/extension/size/entropy assessment, and initial Kotlin
+helpers for IBAN/card/German-tax-ID checks, masking, and a deny-by-default
+ZoneGuard. It does not implement the broader device and forensic engines listed
+below.
 
-**No APK was built. No APK exists at `app/build/outputs/apk/debug/app-debug.apk`;
-there is no SHA-256 to report.** The environment has no Java executable, Gradle,
-Gradle wrapper, Android SDK environment, or installed Android SDK tools. The
-Kotlin tests were therefore not compiled or run. No Galaxy S10, USB OTG, Nokia
-E72, or Shizuku hardware validation was possible.
+A GitHub Actions alternative successfully built and uploaded a debug APK:
 
-## Commands run and observed results
+- Successful run: https://github.com/branamos88-cloud/FletForgeStudio/actions/runs/48705437517
+- APK artifact: [`vaultlens-mvp-debug-26`](https://github.com/branamos88-cloud/FletForgeStudio/actions/runs/48705437517/artifacts/16483463139)
+- APK file in artifact: `vaultlens-artifact/vaultlens-mvp-debug.apk`
+- APK size: **21,310,354 bytes**
+- SHA-256: **`931117bd38767ca601ad890159fd4e2d66dde519054626bbfac8f9767e26924f`**
+- CI result: `testDebugUnitTest`, `lintDebug`, `assembleDebug`, dependency audit,
+  APK ZIP integrity, `aapt2` package check and `apksigner verify` all completed
+  successfully.
+- JVM tests: **7 passed, 0 failures, 0 errors, 0 skipped**.
+- Runtime dependency check: no `bcprov`, `bcpkix`, or `bcutil` `jdk15to18`
+  artifacts were detected.
 
-Python tooling had initially been absent. The following command installed this
-repository's Python development dependencies into the ignored local `.venv`:
+The artifact is a **debug-signed MVP APK**, not a release-signed or complete
+VaultLens product. The APK has not been downloaded into this repository; it is
+available from the Actions artifact link above. No physical device was attached
+for an install/launch test.
 
-```text
-python3 -m venv .venv && .venv/bin/python -m pip install -e '.[dev]'
-```
+## Compatibility deviation from the requested SDK
 
-Result: exit 0; packages installed successfully from the configured package
-index. This validates the pre-existing FletForge Studio project, not VaultLens.
+The request specified `compileSdk = 36` and Compose BOM `2026.11.01`. Gradle
+resolution showed that BOM's AndroidX artifacts require API **37.1** (including
+`androidx.compose.animation:animation-android:1.13.0`); the requested biometric
+artifact also required 36.1. To produce a real build without suppressing AAR
+metadata checks, the MVP compiles against Android SDK 37.1. `targetSdk` remains
+36 and `minSdk` remains 26. This is an explicit compile-SDK deviation from the
+request. The CI toolchain uses JDK 17, Gradle 9.6.0, Android API 37.1 and Build
+Tools 37.0.0. AGP 9 provides built-in Kotlin support, so the external
+`org.jetbrains.kotlin.android` plugin was removed after CI surfaced the conflict.
+
+The app has an arm64-v8a ABI filter, but it currently contains **no native
+`libvaultlens_native.so`**: the requested C++/libarchive bridge is not
+implemented. The app code in this MVP is Kotlin/Compose only.
+
+## Local environment and repository checks
+
+The sandbox itself still has no Java, Gradle, Gradle wrapper, or Android SDK, so
+local Android builds cannot be run. The successful Android verification above
+was performed on GitHub Actions. Existing Python checks validate the unrelated
+FletForge Studio repository, not VaultLens:
 
 ```text
 .venv/bin/python scripts/check_project.py
-```
+OK: Pflichtdateien, Syntax, Manifest, Icons, Rendering, Code-Export (5 Vorlagen starten headless), Projektarchiv (6 Dateien).
 
-Result: `OK: Pflichtdateien, Syntax, Manifest, Icons, Rendering, Code-Export (5 Vorlagen starten headless), Projektarchiv (6 Dateien).`
-
-```text
 .venv/bin/ruff check src tests scripts
-```
+All checks passed!
 
-Result: `All checks passed!`
-
-```text
 .venv/bin/pytest -q
+36 passed
 ```
 
-Result: `36 passed in 0.36s` (these are the existing Python repository tests,
-not the new Android/Kotlin tests).
+## Not implemented / not hardware-tested
 
-Android toolchain checks:
+USB/MTP and Nokia guidance, USB/Wi-Fi ADB, Shizuku AIDL service, complete profile
+studio/detector set, safe user-regex execution, archive/container engines and
+native libarchive, PDF extraction/redaction, SQLite, EML/TNEF, OOXML, EXIF,
+crypto/age/OpenPGP, OCR/tessdata management, six gallery modes, natural speech,
+biometric-gated Yellow-zone approvals, package/tweak management, and the full
+requested negative/security test matrix are not implemented. `ZoneGuard`
+currently blocks every mutation; no biometric unlock path exists. There is no
+sherpa-onnx AAR. The app declares no network permission and has
+`allowBackup=false`.
 
-```text
-java -version
-# /bin/bash: java: command not found (exit 127)
-
-gradle -v
-# /bin/bash: gradle: command not found (exit 127)
-# ANDROID_HOME=; ANDROID_SDK_ROOT=
-```
-
-Required Android commands were attempted from the repository root:
-
-```text
-./gradlew testDebugUnitTest
-# ./gradlew: No such file or directory (exit 127)
-./gradlew lintDebug
-# ./gradlew: No such file or directory (exit 127)
-./gradlew assembleDebug
-# ./gradlew: No such file or directory (exit 127)
-./gradlew :app:dependencies --configuration debugRuntimeClasspath
-# ./gradlew: No such file or directory (exit 127)
-unzip -l app/build/outputs/apk/debug/app-debug.apk
-# cannot find/open file (exit 9)
-sha256sum app/build/outputs/apk/debug/app-debug.apk
-# no such file (exit 1)
-```
-
-Consequently: no Android unit-test percentage, lint result, resolved dependency
-report/Bouncy Castle conflict check, APK archive inspection, APK size, signature
-verification, or checksum is available. The Android build file carries the
-requested versions but those dependency coordinates have not been verified by a
-Gradle resolution in this environment.
-
-## Not implemented / not verified
-
-The remaining requested modules include USB/MTP and Nokia guidance, ADB over USB
-and Wi-Fi, Shizuku AIDL service, profile studio and full detector set, regex
-ReDoS isolation, recursive archive/container parsing and native libarchive,
-PDF redaction and extraction, SQLite, EML/TNEF, OOXML, image EXIF, crypto/age/
-OpenPGP, OCR/tessdata management, gallery modes, speech/TTS, biometric mutation
-approvals, package/tweak management, and the full security-negative test suite.
-No `.so`/NDK bridge or sherpa-onnx AAR is included. ZoneGuard currently denies
-mutations; there is no biometric-gated Yellow zone implementation. The app has
-no internet permission and backup is disabled.
-
-## CI alternative status
-
-A remote build alternative was added in `.github/workflows/build-vaultlens-android.yml`.
-It provisions JDK 17, runs tests/lint/build, checks the resolved dependency tree,
-verifies the APK and uploads the debug APK plus a SHA-256 file as an artifact.
-A draft PR was opened: https://github.com/branamos88-cloud/FletForgeStudio/pull/3
-
-Initial CI runs `48701874246` and `48702029089` failed during SDK setup. The
-workflow was then updated to use the current Android SDK setup action. Latest
-run `48702322637` successfully completed checkout, JDK 17, Android SDK 36, Gradle
-setup, and toolchain version reporting, but the combined
-`testDebugUnitTest lintDebug assembleDebug` step failed. The workflow uploaded
-`vaultlens-gradle-diagnostics-9` with its Gradle output, but the runner's
-artifact download redirects to an external blob host that is not reachable from
-this execution environment. The exact Gradle failure is therefore not verified
-here. APK verification and APK upload did not run; **there is still no APK**.
-
-Run links:
-
-- Latest build attempt: https://github.com/branamos88-cloud/FletForgeStudio/actions/runs/48702322637
-- Earlier SDK setup attempts: https://github.com/branamos88-cloud/FletForgeStudio/actions/runs/48701874246 and https://github.com/branamos88-cloud/FletForgeStudio/actions/runs/48702029089
-
-## Next verification steps (requires a functioning Android SDK runner)
-
-1. Resolve the CI runner's Android SDK setup failure and record exact tool versions.
-2. Resolve dependencies and verify the specified BOM/AGP/Kotlin versions exist
-   and are mutually compatible. Add a checked-in Gradle wrapper if suitable.
-3. Run `cd android && gradle testDebugUnitTest lintDebug assembleDebug` and
-   fix all compile/test/lint issues before considering the MVP buildable.
-4. Complete the missing modules and tests before calling the requested task done.
-5. Inspect the actual APK with `unzip -l`, inspect the resolved runtime graph,
-   verify signature and arm64-v8a contents, calculate SHA-256, then perform the
-   physical-device checklist (S10 Android 12; OTG mass-storage/MTP; E72; Shizuku).
+No Galaxy S10 / Android 12, USB OTG, Nokia E72, MTP, ADB, or Shizuku hardware
+test has been performed. The existing CI checks establish that the limited MVP
+builds and its seven current unit tests pass; they do not validate the omitted
+features or device behavior.
