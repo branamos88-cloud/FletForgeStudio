@@ -1,0 +1,63 @@
+[project]
+name = "fletforge-studio"
+version = "0.3.0"
+description = "Modulare Flet-1.1-Plattform (Web/PWA & Android APK) zum Erstellen von Apps, Dashboards, Widgets und Drittanbieter-Integrationen."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "flet>=1.1.4,<2.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "certifi>=2024.8.30",
+    "python-dotenv>=1.0.1,<2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+]
+
+[tool.flet]
+org = "dev.fletforge"
+product = "FletForge Studio"
+company = "FletForge Open Source"
+copyright = "MIT License"
+build_number = 1
+
+[tool.flet.app]
+path = "src"
+module = "main"
+
+[tool.flet.web]
+pwa_short_name = "FletForge"
+pwa_theme_color = "#1E293B"
+pwa_background_color = "#0F172A"
+
+[tool.flet.android]
+split_per_abi = false
+adaptive_icon_background = "#0F172A"
+# Aktiviertes Modern-Packaging (Standard) – kein Legacy-Extract nötig.
+
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "C4", "SIM"]
+ignore = ["E501", "B008", "SIM108"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/core/codegen.py" = ["E501"]
+"tests/*" = ["E501"]
