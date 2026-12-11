@@ -147,6 +147,43 @@ jobs:
           cat ../vaultlens-artifact/vaultlens-mvp-debug.apk.sha256
           echo "Artifact is the current limited MVP; it is not the complete VaultLens forensic feature set."
 
+      - name: Publish verified build metadata
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="../vaultlens-artifact/vaultlens-mvp-debug.apk"
+          HASH="$(awk '{print $1}' ../vaultlens-artifact/vaultlens-mvp-debug.apk.sha256)"
+          SIZE="$(stat -c '%s' "$APK")"
+          TEST_COUNTS="$(python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          files = list(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          for file in files:
+              root = ET.parse(file).getroot()
+              suites = [root] if root.tag == "testsuite" else list(root.findall("testsuite"))
+              for suite in suites:
+                  for key in totals:
+                      totals[key] += int(suite.attrib.get(key, "0"))
+          if not files:
+              raise SystemExit("No JUnit XML test result files found")
+          print(" ".join(f"{key}={value}" for key, value in totals.items()))
+          PY
+          )"
+          echo "::notice title=VaultLens APK SHA-256::$HASH"
+          echo "::notice title=VaultLens APK size bytes::$SIZE"
+          echo "::notice title=VaultLens unit tests::$TEST_COUNTS"
+          {
+            echo "## VaultLens MVP build proof"
+            echo "- APK: vaultlens-mvp-debug.apk ($SIZE bytes)"
+            echo "- SHA-256: \`$HASH\`"
+            echo "- Unit tests: $TEST_COUNTS"
+            echo "- Tasks completed: testDebugUnitTest, lintDebug, assembleDebug"
+            echo "- Scope: limited MVP; native libarchive bridge and requested full forensic feature set are not included."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload debug APK and verification evidence
         uses: actions/upload-artifact@v7
         with:
