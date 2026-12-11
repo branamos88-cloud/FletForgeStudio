@@ -96,13 +96,34 @@ No `.so`/NDK bridge or sherpa-onnx AAR is included. ZoneGuard currently denies
 mutations; there is no biometric-gated Yellow zone implementation. The app has
 no internet permission and backup is disabled.
 
-## Next verification steps (requires provisioned Android build host)
+## CI alternative status
 
-1. Install JDK 17+, Gradle wrapper, Android SDK platform/build-tools 36, and NDK
-   plus CMake 3.22.1; record their exact versions.
+A remote build alternative was added in `.github/workflows/build-vaultlens-android.yml`.
+It provisions JDK 17, runs tests/lint/build, checks the resolved dependency tree,
+verifies the APK and uploads the debug APK plus a SHA-256 file as an artifact.
+A draft PR was opened: https://github.com/branamos88-cloud/FletForgeStudio/pull/3
+
+Initial CI runs `48701874246` and `48702029089` failed during SDK setup. The
+workflow was then updated to use the current Android SDK setup action. Latest
+run `48702322637` successfully completed checkout, JDK 17, Android SDK 36, Gradle
+setup, and toolchain version reporting, but the combined
+`testDebugUnitTest lintDebug assembleDebug` step failed. The workflow uploaded
+`vaultlens-gradle-diagnostics-9` with its Gradle output, but the runner's
+artifact download redirects to an external blob host that is not reachable from
+this execution environment. The exact Gradle failure is therefore not verified
+here. APK verification and APK upload did not run; **there is still no APK**.
+
+Run links:
+
+- Latest build attempt: https://github.com/branamos88-cloud/FletForgeStudio/actions/runs/48702322637
+- Earlier SDK setup attempts: https://github.com/branamos88-cloud/FletForgeStudio/actions/runs/48701874246 and https://github.com/branamos88-cloud/FletForgeStudio/actions/runs/48702029089
+
+## Next verification steps (requires a functioning Android SDK runner)
+
+1. Resolve the CI runner's Android SDK setup failure and record exact tool versions.
 2. Resolve dependencies and verify the specified BOM/AGP/Kotlin versions exist
-   and are mutually compatible. Add a checked-in Gradle wrapper.
-3. Run `cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug` and
+   and are mutually compatible. Add a checked-in Gradle wrapper if suitable.
+3. Run `cd android && gradle testDebugUnitTest lintDebug assembleDebug` and
    fix all compile/test/lint issues before considering the MVP buildable.
 4. Complete the missing modules and tests before calling the requested task done.
 5. Inspect the actual APK with `unzip -l`, inspect the resolved runtime graph,
