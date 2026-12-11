@@ -17,7 +17,7 @@ from plugins.catalog_widgets import register_catalog_widgets
 from plugins.registry import PluginRegistry
 
 APP_NAME = "FletForge Studio"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 
 
 def project_root() -> Path:

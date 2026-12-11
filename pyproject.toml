@@ -1,6 +1,6 @@
 [project]
 name = "fletforge-studio"
-version = "0.3.0"
+version = "0.4.0"
 description = "Modulare Flet-1.1-Plattform (Web/PWA & Android APK) zum Erstellen von Apps, Dashboards, Widgets und Drittanbieter-Integrationen."
 readme = "README.md"
 license = { text = "MIT" }
@@ -24,7 +24,7 @@ org = "dev.fletforge"
 product = "FletForge Studio"
 company = "FletForge Open Source"
 copyright = "MIT License"
-build_number = 1
+build_number = 2
 
 [tool.flet.app]
 path = "src"
